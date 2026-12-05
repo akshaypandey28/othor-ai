@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Assignment verification
+on:
+  push:
+    branches: [assignment-evidence]
+    paths: [.github/workflows/assignment-verification.yml]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+      - name: Run doctor with a port occupied
+        run: |
+          git clone --branch fix/doctor-dotenv-ports https://github.com/akshaypandey28/othor-ai.git fix
+          cd fix
+          printf 'OTHOR_APP_PORT=8080\n' > .env
+          python3 - <<'PY'
+          import html
+          import os
+          import socket
+          import subprocess
+          from pathlib import Path
+
+          with socket.socket() as listener:
+              listener.bind(('0.0.0.0', 8080))
+              listener.listen()
+              result = subprocess.run(['make', 'doctor'], capture_output=True, text=True)
+          print(result.stdout, end='')
+          assert result.returncode != 0
+          assert '✗ Port 8080 (OTHOR_APP_PORT) is taken.' in result.stdout
+          terminal = Path(os.environ['RUNNER_TEMP']) / 'doctor.html'
+          lines = ['$ make doctor', *result.stdout.splitlines()]
+          colors = {'✗': '#ffa8a8', '✓': '#a0edb5'}
+          content = '<br>'.join(
+              f'<span style="color:{colors.get(line[0] if line else "", "#e3ebf2")}">{html.escape(line)}</span>'
+              for line in lines
+          )
+          terminal.write_text(
+              '<meta charset="utf-8"><style>body{background:#151a23;margin:28px}'
+              'pre{font:16px/1.55 monospace;white-space:pre-wrap}</style>'
+              f'<pre>{content}</pre>',
+              encoding='utf-8',
+          )
+          PY
+          google-chrome --headless --no-sandbox --disable-gpu --hide-scrollbars --window-size=920,480 \
+            --screenshot="$RUNNER_TEMP/make-doctor.png" "file://$RUNNER_TEMP/doctor.html"
+          rm .env
+      - uses: actions/upload-artifact@v4
+        with:
+          name: make-doctor-screenshot
+          path: ${{ runner.temp }}/make-doctor.png
+          retention-days: 1
+      - name: Run lint, types and SPDX checks
+        working-directory: fix
+        run: make lint type spdx
+      - name: Run tests without Docker
+        working-directory: fix
+        run: make test-fast
+  demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+      - name: Follow the README quick demo
+        run: |
+          . /etc/os-release
+          echo "OS: $PRETTY_NAME"
+          docker version --format 'Docker client {{.Client.Version}}; server {{.Server.Version}}'
+          docker compose version
+          started=$SECONDS
+          git clone https://github.com/othorai/othor-ai.git && cd othor-ai
+          git rev-parse --short HEAD
+          if ! make demo > "$RUNNER_TEMP/demo.log" 2>&1; then
+            tail -70 "$RUNNER_TEMP/demo.log" | sed -E 's#(/auth/demo\?t=)[^[:space:]]+#\1[redacted]#g'
+            echo "Stopped $((SECONDS - started)) seconds after starting the clone."
+            exit 1
+          fi
+          grep -E '^Indigo Thread|^#[0-9]+|^Link expired\?' "$RUNNER_TEMP/demo.log"
+          uv run python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+
+          output = (Path(os.environ['RUNNER_TEMP']) / 'demo.log').read_text()
+          match = re.search(r'(?m)^Open (http://\S+/auth/demo\?t=\S+)', output)
+          assert match, 'The demo did not print a sign-in link.'
+          with sync_playwright() as playwright:
+              browser = playwright.chromium.launch(channel='chrome', args=['--no-sandbox'])
+              page = browser.new_page()
+              try:
+                  page.goto(match[1], wait_until='domcontentloaded')
+              except Exception:
+                  raise SystemExit('The browser could not open the one-time link.') from None
+              page.get_by_role('link', name='Morning Brief', exact=True).first.click()
+              page.locator('main a[href^="/brief/"]').filter(has_text=re.compile(r'Open|Owner')).first.click()
+              title = page.title()
+              assert 'Morning Brief' in title and 'Indigo Thread' in title, title
+              print(title)
+              print(page.locator('#main').inner_text()[:3500])
+          PY
+          echo "Clone to Morning Brief: $((SECONDS - started)) seconds"
+      - name: Stop the demo stack
+        if: always()
+        run: if test -f othor-ai/Makefile; then make -C othor-ai down; fi
