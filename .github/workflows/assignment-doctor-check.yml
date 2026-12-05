@@ -9,7 +9,7 @@ permissions:
 jobs:
   doctor:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: astral-sh/setup-uv@v6
         with:
@@ -20,3 +20,16 @@ jobs:
           cd fix
           PYTEST_ADDOPTS='tests/unit/test_doctor.py' make test-fast
           make contracts
+      - name: Compare the usage-cap failures on unmodified upstream
+        run: |
+          git clone https://github.com/othorai/othor-ai.git upstream
+          cd upstream
+          git checkout --detach dbf959c
+          PYTEST_ADDOPTS='tests/unit/ai/test_any_model.py::test_own_key_is_outside_the_cap_but_othor_key_fallback_is_not tests/unit/ai/test_cap.py::test_a_companys_own_cap_overrides_and_cached_answers_still_return' make test-fast
+      - name: Retry the responsive UI test with Chromium installed
+        if: always()
+        working-directory: fix
+        run: |
+          uv run playwright install chromium
+          make css
+          PYTEST_ADDOPTS='tests/ui/test_responsive.py::test_phone_nav_opens_from_the_menu_button' make test-fast
