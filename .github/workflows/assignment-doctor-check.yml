@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Doctor regression tests
+on:
+  push:
+    branches: [assignment-evidence]
+    paths: [.github/workflows/assignment-doctor-check.yml]
+permissions:
+  contents: read
+jobs:
+  doctor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+      - name: Run the doctor tests through make test-fast
+        run: |
+          git clone --branch fix/doctor-dotenv-ports https://github.com/akshaypandey28/othor-ai.git fix
+          cd fix
+          PYTEST_ADDOPTS='tests/unit/test_doctor.py' make test-fast
+          make contracts
