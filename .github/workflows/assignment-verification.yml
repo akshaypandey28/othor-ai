@@ -84,6 +84,7 @@ jobs:
           started=$SECONDS
           git clone https://github.com/othorai/othor-ai.git && cd othor-ai
           git rev-parse --short HEAD
+          mkdir -p data/sample
           if ! make demo > "$RUNNER_TEMP/demo.log" 2>&1; then
             tail -70 "$RUNNER_TEMP/demo.log" | sed -E 's#(/auth/demo\?t=)[^[:space:]]+#\1[redacted]#g'
             echo "Stopped $((SECONDS - started)) seconds after starting the clone."
